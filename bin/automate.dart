@@ -280,38 +280,40 @@ class AutomateScript {
           }
         }
 
-        // Build the external testing configuration
+        // Build the external testing configuration.
+        // Every user-supplied value is escaped before being interpolated into
+        // the generated Ruby so a stray `"` or newline can't break the Fastfile.
         final notes = betaAppReviewInfo['notes']?.toString() ?? '';
         final buffer = StringBuffer();
         buffer.writeln();
-        buffer.writeln('      groups: "$groups",');
+        buffer.writeln('      groups: "${_escapeForFastlane(groups!)}",');
         buffer.writeln(
-          '      beta_app_feedback_email: "$betaAppFeedbackEmail",',
+          '      beta_app_feedback_email: "${_escapeForFastlane(betaAppFeedbackEmail!)}",',
         );
         buffer.writeln('      beta_app_review_info: {');
         buffer.writeln(
-          '        contact_email: "${betaAppReviewInfo['contact_email']}",',
+          '        contact_email: "${_escapeForFastlane('${betaAppReviewInfo['contact_email']}')}",',
         );
         buffer.writeln(
-          '        contact_first_name: "${betaAppReviewInfo['contact_first_name']}",',
+          '        contact_first_name: "${_escapeForFastlane('${betaAppReviewInfo['contact_first_name']}')}",',
         );
         buffer.writeln(
-          '        contact_last_name: "${betaAppReviewInfo['contact_last_name']}",',
+          '        contact_last_name: "${_escapeForFastlane('${betaAppReviewInfo['contact_last_name']}')}",',
         );
         buffer.writeln(
-          '        contact_phone: "${betaAppReviewInfo['contact_phone']}",',
+          '        contact_phone: "${_escapeForFastlane('${betaAppReviewInfo['contact_phone']}')}",',
         );
         buffer.writeln('        demo_account_required: $demoAccountRequired,');
         if (demoAccountRequired) {
           buffer.writeln(
-            '        demo_account_name: "${betaAppReviewInfo['demo_account_name']}",',
+            '        demo_account_name: "${_escapeForFastlane('${betaAppReviewInfo['demo_account_name']}')}",',
           );
           buffer.writeln(
-            '        demo_account_password: "${betaAppReviewInfo['demo_account_password']}",',
+            '        demo_account_password: "${_escapeForFastlane('${betaAppReviewInfo['demo_account_password']}')}",',
           );
         }
         if (notes.isNotEmpty) {
-          buffer.writeln('        notes: "$notes",');
+          buffer.writeln('        notes: "${_escapeForFastlane(notes)}",');
         }
         buffer.write('      },');
         externalTestingConfig = buffer.toString();
@@ -479,12 +481,11 @@ class AutomateScript {
   }
 
   Future<void> _buildIOS() async {
-    await _runCommand(
-      'pod',
-      arguments: ['update'],
-      description: 'Updating CocoaPods',
-      workingDir: 'ios',
-    );
+    // Note: we intentionally do NOT run `pod install/update` here.
+    // As of Flutter 3.44 Swift Package Manager is the default iOS dependency
+    // manager and `flutter create` no longer generates a Podfile, so a manual
+    // `pod` call fails on SPM-only projects. `flutter build ipa` already runs
+    // `pod install` automatically when (and only when) a Podfile exists.
     await _runCommand(
       'flutter',
       arguments: [
@@ -506,18 +507,30 @@ class AutomateScript {
   }
 
   Future<void> _handleBetaBuild() async {
+    // The release APK (Android) / IPA (iOS) is already produced in
+    // _buildProcess, so we never rebuild here. iOS is uploaded to TestFlight;
+    // Android beta currently has no Play Store upload lane, so its deliverable
+    // is the local release APK.
     switch (platform) {
       case AutomatePlatform.all:
         await _uploadToTestFlight();
-        await _buildAndroidApk();
+        _printAndroidBetaApkLocation();
         break;
       case AutomatePlatform.ios:
         await _uploadToTestFlight();
         break;
       case AutomatePlatform.android:
-        await _buildAndroidApk();
+        _printAndroidBetaApkLocation();
         break;
     }
+  }
+
+  void _printAndroidBetaApkLocation() {
+    print(
+      'Android beta APK is ready at '
+      'build/app/outputs/flutter-apk/app-release.apk '
+      '(no Play Store beta upload lane is configured).',
+    );
   }
 
   Future<void> _uploadToTestFlight() async {
@@ -582,8 +595,8 @@ class AutomateScript {
       final buffer = StringBuffer('\nrelease_notes({');
       for (final locale in changeLog.keys) {
         final message = changeLog[locale] as String;
-        final escapedMessage = message.replaceAll('"', r'\"')
-          ..replaceAll('\n', r'\n');
+        // Deliverfile is Ruby — escape for a double-quoted Ruby literal.
+        final escapedMessage = _escapeForFastlane(message);
         buffer.writeln("  '$locale' => \"$escapedMessage\",");
       }
       buffer.write('})');
@@ -653,8 +666,6 @@ class AutomateScript {
 
       for (final locale in changeLog.keys) {
         final message = changeLog[locale] as String;
-        final escapedMessage = message.replaceAll('"', r'\"')
-          ..replaceAll('\n', r'\n');
 
         final changelogDirPath =
             "${metadataDir.path}/android/$locale/changelogs";
@@ -674,7 +685,8 @@ class AutomateScript {
           changelogFile.createSync(recursive: true);
         }
 
-        await changelogFile.writeAsString(escapedMessage);
+        // Plain-text file consumed verbatim by `supply` — write raw text.
+        await changelogFile.writeAsString(message);
         print(
           "Changelog for $locale created in ${changelogFile.path} successfully.",
         );
@@ -690,6 +702,17 @@ class AutomateScript {
     } on Exception {
       rethrow;
     }
+  }
+
+  /// Escapes a user-supplied string for safe interpolation into a Ruby
+  /// double-quoted literal inside the generated Fastfile/Deliverfile.
+  /// Without this, a `"` or newline in a config value produces a broken
+  /// (or injectable) Ruby file.
+  String _escapeForFastlane(String value) {
+    return value
+        .replaceAll(r'\', r'\\')
+        .replaceAll('"', r'\"')
+        .replaceAll('\n', r'\n');
   }
 
   Future<void> _runCommand(
@@ -719,7 +742,9 @@ class AutomateScript {
 
       final exitCode = await process.exitCode;
       if (exitCode != 0) {
-        throw Exception('Command failed with exit code $exitCode');
+        throw Exception(
+          '${description ?? executable} failed (exit code $exitCode).',
+        );
       }
     } catch (e) {
       throw Exception('Error running command: $e');

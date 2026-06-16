@@ -17,3 +17,6 @@ build/
 .flutter-plugins-dependencies
 .packages
 .metadata
+
+# OpenWolf / tooling marker (not needed by package consumers)
+CLAUDE.md

@@ -38,6 +38,12 @@ Once your app exists on the stores, Automate takes care of everything else! It w
 - For iOS: App Store Connect API Key - [How to create API Key](https://developer.apple.com/documentation/appstoreconnectapi/creating_api_keys_for_app_store_connect_api)
 - For Android: Google Play Service Account JSON key - [How to create Service Account](https://developers.google.com/android-publisher/getting_started#setting_up_api_access_clients)
 
+> **iOS dependencies:** Automate does not run CocoaPods itself. iOS dependency
+> resolution is handled by `flutter build ipa`, which works with both Swift
+> Package Manager (the default since Flutter 3.44) and CocoaPods. CocoaPods is
+> only required if your project still depends on plugins that haven't migrated
+> to SPM, in which case Flutter generates and uses a Podfile automatically.
+
 ## Installation
 
 ```bash

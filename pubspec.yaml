@@ -1,6 +1,6 @@
 name: automate
 description: "A CLI tool to automate Flutter app deployment to TestFlight and Google Play Store using Fastlane."
-version: 1.0.2
+version: 1.0.3
 repository: https://github.com/abdullahzreqat/automate
 
 environment:
